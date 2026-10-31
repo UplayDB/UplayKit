@@ -50,8 +50,7 @@ public class CustomConnection
             if (rsp.OpenConnectionRsp.Success)
             {
                 Log.Information("{ServiceName} Connection successful.", ServiceName);
-                socket.AddToObj(ConnectionId, this);
-                socket.AddToDict(ConnectionId, ServiceName);
+                socket.AddConnection(ConnectionId, this);
                 IsConnectionClosed = false;
                 OnConnected();
             }

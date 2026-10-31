@@ -1,39 +1,31 @@
 ﻿using Google.Protobuf;
-using System.Net.Sockets;
-using Uplay.Demux;
 using NetCoreServer;
-using System.Net;
-using System.Security.Authentication;
-using System.Buffers;
 using Serilog;
+using System.Buffers;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using Uplay.Demux;
+using UplayKit.Connection;
 
 namespace UplayKit;
 
-#region DemuxEventArgs
-public class DemuxEventArgs(DataMessage data) : EventArgs
-{
-    public DataMessage Data { get; set; } = data;
-}
-#endregion
 public class DemuxSocket : SslClient
 {
     #region Fields
+    public const int BufferLimit = 8192 * 4;
     public event EventHandler<DemuxEventArgs>? NewMessage;
     public uint RequestId { get; internal set; }
     public static string ConnectionHost { get; set; } = "dmx.upc.ubisoft.com";
     public static int ConnectionPort { get; set; } = 443;
     public int WaitInTimeMS = 10;
-    public const uint ClientVersion = 12922;
+    public const uint ClientVersion = 13393;
     public bool TestConfig { get; set; } = false;
     public uint TerminateConnectionId { get; internal set; } = 0;
     /// <summary>
     /// Connection Dictionary for the Service Names.
     /// </summary>
-    public Dictionary<uint, string> ConnectionDict = [];
-    /// <summary>
-    /// Connection Dictionary for the whole Connection (this)
-    /// </summary>
-    public Dictionary<uint, object> ConnectionObject = [];
+    public Dictionary<uint, CustomConnection> Connections = [];
 
     private bool IsUserRequest;
     private ArraySegment<byte> Buffer;
@@ -45,26 +37,37 @@ public class DemuxSocket : SslClient
     #endregion
     #region Basic
 
-    public DemuxSocket() : base(new SslContext(SslProtocols.Tls12), new DnsEndPoint(ConnectionHost, ConnectionPort, AddressFamily.InterNetwork))
+    public DemuxSocket() : 
+        base(
+            new SslContext(SslProtocols.Tls12), 
+            new DnsEndPoint(ConnectionHost, ConnectionPort, AddressFamily.InterNetwork)
+            )
     {
         Start();
     }
 
-    public DemuxSocket(SslContext context) : base(context, new DnsEndPoint(ConnectionHost, ConnectionPort, AddressFamily.InterNetwork))
+    public DemuxSocket(SslContext context)
+        : base(
+                context, 
+                new DnsEndPoint(ConnectionHost, ConnectionPort, AddressFamily.InterNetwork)
+              )
     {
         Start();
     }
+
     public void Start()
     {
         // These made for Getting our receive size bigget
-        OptionSendBufferLimit = 8192 * 4;
-        OptionSendBufferSize = 8192 * 4;
-        OptionReceiveBufferLimit = 8192 * 4;
-        OptionReceiveBufferSize = 8192 * 4;
+        OptionSendBufferLimit = BufferLimit;
+        OptionSendBufferSize = BufferLimit;
+        OptionReceiveBufferLimit = BufferLimit;
+        OptionReceiveBufferSize = BufferLimit;
+
         if (Log.IsEnabled(Serilog.Events.LogEventLevel.Debug))
         {
             Context.CertificateValidationCallback = (sender, certificate, chain, sslPolicyErrors) => true;
         }
+
         NewMessage += DemuxSocket_NewMessage;
         Connect();
         ReceiveAsync();
@@ -86,7 +89,6 @@ public class DemuxSocket : SslClient
             if (buff[0] == 0x12)
             {
                 NonUserRequest(Formatters.FormatDataNoLength<Downstream>(buff));
-
             }
             else if (buff.Count > 4) // this means we have a length
             {
@@ -185,25 +187,14 @@ public class DemuxSocket : SslClient
     #endregion
     #region Connection Handling
     /// <summary>
-    /// Adding to ConnectionDict
+    /// Adding to Connections
     /// </summary>
     /// <param name="connectionID">Id</param>
-    /// <param name="ConnectionName">Name</param>
-    public void AddToDict(uint connectionID, string ConnectionName)
+    /// <param name="connection">The connection</param>
+    public void AddConnection(uint connectionID, CustomConnection connection)
     {
-        ConnectionDict.Add(connectionID, ConnectionName);
-        Log.Verbose("Connection added {ConnectionName} as ID {ConnectionId}", ConnectionName, connectionID);
-    }
-
-    /// <summary>
-    /// Adding to ConnectionObject
-    /// </summary>
-    /// <param name="connectionID">Id</param>
-    /// <param name="ConnectionObj">this</param>
-    public void AddToObj(uint connectionID, object ConnectionObj)
-    {
-        ConnectionObject.Add(connectionID, ConnectionObj);
-        Log.Verbose("Connection added {ConnectionObj} as ID {ConnectionId}", ConnectionObj, connectionID);
+        Connections.Add(connectionID, connection);
+        Log.Verbose("Connection added {ConnectionName} as ID {ConnectionId}", connection.ServiceName, connectionID);
     }
 
     /// <summary>
@@ -212,8 +203,7 @@ public class DemuxSocket : SslClient
     /// <param name="connectionID">ID to remove</param>
     public void RemoveConnection(uint connectionID)
     {
-        ConnectionDict.Remove(connectionID);
-        ConnectionObject.Remove(connectionID);
+        Connections.Remove(connectionID);
     }
 
     /// <summary>
@@ -230,7 +220,13 @@ public class DemuxSocket : SslClient
             Disconnect();
             return;
         }
-        ConnectionObject[connectionID].GetType().GetMethod("Close")?.Invoke(ConnectionObject[connectionID], null);
+
+        if (!Connections.TryGetValue(connectionID, out CustomConnection? connection))
+        {
+            return;
+        }
+
+        connection.Close();
     }
     #endregion
     #region Ssl Communication with Demux

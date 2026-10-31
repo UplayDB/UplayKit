@@ -1,5 +1,14 @@
 --------------------------------------------------------------
- 0.0.3.2		2025 Sep 12 - 
+ 0.0.3.3		2026 Okt 31 - 
+--------------------------------------------------------------
+* Updated version to 13393
+* Updated Dependency
+* Moved two ConnectionObj and ConnectionDict into Connections
+* Better termination without reflection
+* Changed targetframework to Net10, Net8
+
+--------------------------------------------------------------
+ 0.0.3.2		2025 Sep 12 - 2026 Okt 31
 --------------------------------------------------------------
 * Updated version to 12922
 * Updated Dependency
